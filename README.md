@@ -163,4 +163,4 @@ database.db     — default database
 
 ## Author
 
-by babelbo
+By Artem 'Babelbo' Dubovik
