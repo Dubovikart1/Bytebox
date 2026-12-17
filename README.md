@@ -1,20 +1,21 @@
 # Bytebox
 
-**Bytebox** is a lightweight command-line database written in C++ with a simple plain-text storage format and intuitive commands for working with tables right from the terminal.
+**Bytebox** (by babelbo) is a lightweight command-line database written in C++ with a plain-text storage format and a JSON table mode.
 
-The project needs no server, dependencies, or installation: a single executable and a text database file are enough.
+The project needs no server, dependencies, or installation: a single executable and a database file are enough.
 
 ## Features
 
-- Data stored in a plain text file (values separated by spaces)
+- Plain text database (space-separated, quoted values) or JSON table (`.json`)
 - Read the table with aligned columns
 - Add, modify, and delete rows, columns, and individual cells
 - Search by value and filter by boolean conditions (`and`, `or`, `not`, parentheses)
-- Numeric and string comparison, case-insensitive search, substring matching
+- Numeric (integers & floats) and string comparison, case-insensitive search, substring matching
 - Sort by one or several columns
 - Find unique values and rows with occurrence counts
 - Bulk replacement of values
 - Run scripts from a file with `if / elif / else` support
+- Values with spaces via double quotes
 - Switch between database files
 
 ## Build
@@ -22,7 +23,7 @@ The project needs no server, dependencies, or installation: a single executable 
 A compiler with C++17 support is required (`std::filesystem` is used).
 
 ```bash
-g++ main.cpp -o bytebox
+g++ -std=c++17 -O2 main.cpp -o bytebox
 ```
 
 ## Quick start
@@ -30,33 +31,54 @@ g++ main.cpp -o bytebox
 ```bash
 ./bytebox add name age city      # the first row becomes the header
 ./bytebox add Alice 30 Berlin
-./bytebox add Bob 25 London
+./bytebox add Bob 25 "New York"  # quoted value with a space
 ./bytebox read
 ```
 
 Output:
 
 ```
-id | name  | age | city
-1  | Alice | 30  | Berlin
-2  | Bob   | 25  | London
+ID  name   age  city
+ 1  Alice  30   Berlin
+ 2  Bob    25   New York
 ```
 
 Each `bytebox` invocation executes one command. If the command modifies data, the database is saved automatically.
 
+## Values and data types
+
+- Values are space-separated tokens. Wrap a value in double quotes if it contains spaces or quotes: `"New York"`, `"He said \"hi\""`.
+- Inside quotes: `\"` quote, `\\` backslash, `\n`, `\t`, `\r`.
+- An empty value is written as `""`.
+- Types: strings (default), integers (`42`), floats (`3.14`), booleans (`true`/`false`), `null`.
+- Numeric mode (`num`) compares integers and floats (booleans are treated as `0`/`1`).
+
 ## Database format
 
-- The database is a text file, `database.db` by default.
-- The first line is the header (row `0`); data starts at row `1`.
-- Values are separated by spaces, so a single value cannot contain a space.
+- The default database is a text file, `database.db`.
+- The first line/row is the header (row `0`); data starts at row `1`.
 - The current database file is stored in `env/dbname`; switch it with `chdb <path>`.
+- If the path ends with `.json`, Bytebox stores the table as a JSON object with `columns` and `rows` (typed literals `number`, `true/false`, `null` are preserved). It can also read JSON arrays of objects or arrays of arrays.
+
+JSON example (`database.json`):
+
+```json
+{
+  "columns": ["name", "age", "city"],
+  "rows": [
+    {"name": "Alice", "age": 30, "city": "Berlin"},
+    {"name": "Bob", "age": 25, "city": "New York"}
+  ]
+}
+```
 
 ## Commands
 
 | Command | Description |
 | --- | --- |
 | `help` | Show help |
-| `chdb <path>` | Switch the database file |
+| `version` | Show version |
+| `chdb <path>` | Switch the database file (`.json` for JSON mode) |
 | `read` | Print the whole table with IDs |
 | `find <value> [in <col\|name\|ALL>] [ci] [num\|str] [substr] [ids\|count]` | Search by value |
 | `where <condition> [ci] [num\|str] [ids\|count]` | Filter by condition |
@@ -82,20 +104,28 @@ The full help with all flags and examples is available via `./bytebox help` (fil
 ## Examples
 
 ```bash
-# Search all columns case-insensitively
+# Search case-insensitively
 ./bytebox find berlin ci
 
-# Filter by a numeric condition
-./bytebox where age >= 18 and age < 65 num
+# Value with spaces
+./bytebox add "John Doe" 28 "Los Angeles"
 
-# Sort by age in descending order
+# Numeric filter (integers and floats)
+./bytebox where price <= 19.99 num
+
+# Sort by a numeric column descending
 ./bytebox sort 2 desc num
 
-# Unique cities with occurrence counts
+# Unique values with counts
 ./bytebox unique 2 ci count
 
 # Bulk-replace empty cells
 ./bytebox replace ALL "" n/a
+
+# Use a JSON table
+./bytebox chdb data.json
+./bytebox add name score
+./bytebox add Alice 9.5
 ```
 
 ### Scripts
@@ -104,7 +134,7 @@ Commands can be combined into a file and executed with `run`:
 
 ```
 # example.bb
-if city = berlin ci
+if city = "New York" ci
     read
 elif age > 30 num
     where name contains a
@@ -128,6 +158,9 @@ database.db     — default database
 
 ## Limitations
 
-- Values cannot contain spaces.
-- Numeric comparisons work with integers.
-- No locking or concurrent access — the project is intended for local use.
+- No locking or concurrent access — intended for local use.
+- JSON mode expects a table (an array of objects, or an array of arrays).
+
+## Author
+
+by babelbo

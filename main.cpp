@@ -1,6 +1,6 @@
 // ============================================================
-//  Bytebox
-//  Babelbo watermark
+//  Bytebox  (by babelbo)
+//  by babelbo
 // ============================================================
 
 #include <bits/stdc++.h>
@@ -14,8 +14,443 @@ vector<vector<string>> db;
 vector<string> args;
 string dbname = "database.db";
 
+// by babelbo :: value codec
+namespace codec
+{
+    bool needsquote(const string& s){
+        if(s.empty()) return true;
+        for(char c : s){
+            if(c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '"' || c == '\\') return true;
+        }
+        return false;
+    }
+
+    string encode(const string& s){
+        if(!needsquote(s)) return s;
+        string out = "\"";
+        for(char c : s){
+            if(c == '\\') out += "\\\\";
+            else if(c == '"') out += "\\\"";
+            else if(c == '\n') out += "\\n";
+            else if(c == '\t') out += "\\t";
+            else if(c == '\r') out += "\\r";
+            else out += c;
+        }
+        out += "\"";
+        return out;
+    }
+
+    bool decode(const string& tok, string& out){
+        out.clear();
+        if(tok.size() >= 2 && tok.front() == '"' && tok.back() == '"'){
+            for(size_t i = 1; i + 1 < tok.size(); i++){
+                if(tok[i] == '\\'){
+                    if(i + 1 >= tok.size() - 1){
+                        out += '\\';
+                        continue;
+                    }
+                    char n = tok[i + 1];
+                    if(n == '\\' || n == '"'){ out += n; i++; }
+                    else if(n == 'n'){ out += '\n'; i++; }
+                    else if(n == 't'){ out += '\t'; i++; }
+                    else if(n == 'r'){ out += '\r'; i++; }
+                    else { out += n; i++; }
+                } else {
+                    out += tok[i];
+                }
+            }
+            return true;
+        }
+        if(tok == "\"\"" || tok == "''"){ out = ""; return true; }
+        out = tok;
+        return true;
+    }
+
+    vector<string> split(const string& line){
+        vector<string> out;
+        string cur;
+        bool inq = false;
+        bool esc = false;
+        bool has = false;
+        for(size_t i = 0; i < line.size(); i++){
+            char c = line[i];
+            if(inq){
+                cur += c;
+                has = true;
+                if(esc){
+                    esc = false;
+                } else if(c == '\\'){
+                    esc = true;
+                } else if(c == '"'){
+                    inq = false;
+                }
+                continue;
+            }
+            if(c == ' ' || c == '\t' || c == '\r' || c == '\n'){
+                if(has){
+                    string v;
+                    decode(cur, v);
+                    out.push_back(v);
+                    cur.clear();
+                    has = false;
+                }
+            } else if(c == '"' && !has){
+                inq = true;
+                has = true;
+                cur += c;
+            } else {
+                cur += c;
+                has = true;
+            }
+        }
+        if(has){
+            string v;
+            decode(cur, v);
+            out.push_back(v);
+        }
+        return out;
+    }
+}
+
 // Babelbo :: storage
 namespace f{
+    bool endswith(const string& s, const string& suf){
+        return s.size() >= suf.size() && s.compare(s.size()-suf.size(), suf.size(), suf) == 0;
+    }
+
+    // by babelbo :: JSON table support
+    namespace json
+    {
+        void skipws(const string& s, size_t& i){
+            while(i < s.size() && (s[i]==' '||s[i]=='\t'||s[i]=='\r'||s[i]=='\n')) i++;
+        }
+        bool parseString(const string& s, size_t& i, string& out){
+            if(i >= s.size() || s[i] != '"') return false;
+            i++;
+            out.clear();
+            while(i < s.size()){
+                char c = s[i++];
+                if(c == '"') return true;
+                if(c == '\\'){
+                    if(i >= s.size()) return false;
+                    char n = s[i++];
+                    if(n=='"'||n=='\\'||n=='/') out += n;
+                    else if(n=='n') out += '\n';
+                    else if(n=='t') out += '\t';
+                    else if(n=='r') out += '\r';
+                    else if(n=='b') out += '\b';
+                    else if(n=='f') out += '\f';
+                    else if(n=='u'){
+                        // skip unicode escape, keep as-is
+                        if(i+4 > s.size()) return false;
+                        out += "\\u";
+                        out.append(s, i, 4);
+                        i += 4;
+                    } else out += n;
+                } else {
+                    out += c;
+                }
+            }
+            return false;
+        }
+        bool parseValue(const string& s, size_t& i, string& out){
+            skipws(s,i);
+            if(i >= s.size()) return false;
+            if(s[i] == '"') return parseString(s,i,out);
+            if(s[i]=='{'||s[i]=='['){
+                // store raw for nested, but we don't expect nested in table; capture raw
+                char open=s[i], close=(s[i]=='{'?'}':']');
+                int depth=0; size_t start=i;
+                bool inq=false, esc=false;
+                while(i<s.size()){
+                    char c=s[i++];
+                    if(inq){ if(esc) esc=false; else if(c=='\\') esc=true; else if(c=='"') inq=false; continue; }
+                    if(c=='"'){ inq=true; continue; }
+                    if(c==open) depth++;
+                    else if(c==close){ depth--; if(depth==0) break; }
+                }
+                out = s.substr(start, i-start);
+                return true;
+            }
+                        // literal: number, true, false, null
+            size_t start=i;
+            while(i<s.size() && string(" \t\r\n,]}").find(s[i])==string::npos) i++;
+            if(i==start) return false;
+            out = s.substr(start, i-start);
+            return true;
+        }
+                string esc(const string& in){
+            string out="\"";
+            for(unsigned char c: in){
+                if(c=='"') out+="\\\"";
+                else if(c=='\\') out+="\\\\";
+                else if(c=='\n') out+="\\n";
+                else if(c=='\t') out+="\\t";
+                else if(c=='\r') out+="\\r";
+                else if(c < 0x20){ char buf[8]; snprintf(buf,sizeof(buf),"\\u%04x",c); out+=buf; }
+                else out+= (char)c;
+            }
+            out+="\"";
+            return out;
+        }
+        bool isNumber(const string& s){
+            if(s.empty()) return false;
+            try{ size_t p=0; stod(s,&p); return p==s.size(); }
+            catch(...){ return false; }
+        }
+        bool isLiteral(const string& s){
+            return s=="true"||s=="false"||s=="null"||isNumber(s);
+        }
+        string dumpValue(const string& v){
+            // keep typed literals as-is
+            if(isLiteral(v)) return v;
+            return esc(v);
+        }
+
+        bool parseObject(const string& s, size_t& i, map<string,string>& obj, vector<string>& order){
+            if(i>=s.size()||s[i]!='{') return false;
+            i++;
+            skipws(s,i);
+            if(i<s.size() && s[i]=='}'){ i++; return true; }
+            while(i<s.size()){
+                skipws(s,i);
+                string k; if(!parseString(s,i,k)) return false;
+                skipws(s,i);
+                if(i>=s.size()||s[i]!=':') return false;
+                i++;
+                string v; if(!parseValue(s,i,v)) return false;
+                if(!obj.count(k)) order.push_back(k);
+                obj[k]=v;
+                skipws(s,i);
+                if(i<s.size() && s[i]==','){ i++; continue; }
+                if(i<s.size() && s[i]=='}'){ i++; break; }
+                return false;
+            }
+            return true;
+        }
+
+        bool load(const string& path, vector<vector<string>>& outdb){
+            ifstream in(path);
+            if(!in.is_open()) return true; // missing file -> empty
+            string s((istreambuf_iterator<char>(in)), istreambuf_iterator<char>());
+            in.close();
+            size_t i=0; skipws(s,i);
+            if(i>=s.size()) { outdb.clear(); return true; }
+
+            auto loadArrayOfObjects = [&](size_t& j, const vector<string>* presetHeader, vector<vector<string>>& dst)->bool{
+                if(j>=s.size()||s[j]!='[') return false;
+                j++;
+                skipws(s,j);
+                if(j<s.size() && s[j]==']'){ j++; return true; }
+                vector<string> header = presetHeader ? *presetHeader : vector<string>{};
+                bool headerFixed = presetHeader != nullptr;
+                vector<map<string,string>> objs;
+                vector<vector<string>> orders;
+                while(j<s.size()){
+                    skipws(s,j);
+                    map<string,string> obj; vector<string> order;
+                    if(!parseObject(s,j,obj,order)) return false;
+                    objs.push_back(obj); orders.push_back(order);
+                    if(!headerFixed){
+                        for(auto &k: order){
+                            bool found=false; for(auto &h: header) if(h==k){found=true;break;}
+                            if(!found) header.push_back(k);
+                        }
+                    }
+                    skipws(s,j);
+                    if(j<s.size() && s[j]==','){ j++; continue; }
+                    if(j<s.size() && s[j]==']'){ j++; break; }
+                    return false;
+                }
+                if(dst.empty()) dst.push_back(header);
+                else dst[0]=header;
+                // if header was preset, also include any new keys from rows? (keep preset order, append unknowns)
+                if(headerFixed){
+                    for(auto &ord: orders){
+                        for(auto &k: ord){
+                            bool found=false; for(auto &h: dst[0]) if(h==k){found=true;break;}
+                            if(!found) dst[0].push_back(k);
+                        }
+                    }
+                }
+                for(size_t r=0;r<objs.size();r++){
+                    vector<string> row(dst[0].size(), "");
+                    for(auto &kv : objs[r]){
+                        for(size_t c=0;c<dst[0].size();c++) if(dst[0][c]==kv.first){ row[c]=kv.second; break; }
+                    }
+                    dst.push_back(row);
+                }
+                return true;
+            };
+
+            if(s[i] == '{'){
+                // by babelbo :: envelope format { "columns": [...], "rows": [ {...}, ... ] }
+                i++;
+                vector<string> header;
+                bool hasHeader=false;
+                vector<vector<string>> rowsTmp;
+                bool hasRows=false;
+                skipws(s,i);
+                if(i<s.size() && s[i]=='}'){ outdb.clear(); return true; }
+                while(i<s.size()){
+                    skipws(s,i);
+                    string k; if(!parseString(s,i,k)) return false;
+                    skipws(s,i); if(i>=s.size()||s[i]!=':') return false; i++; skipws(s,i);
+                    if(k=="columns"){
+                        if(i>=s.size()||s[i]!='[') return false; i++;
+                        header.clear();
+                        skipws(s,i);
+                        if(i<s.size() && s[i]==']'){ i++; }
+                        else {
+                            while(i<s.size()){
+                                string v; if(!parseValue(s,i,v)) return false; header.push_back(v);
+                                skipws(s,i);
+                                if(i<s.size() && s[i]==','){ i++; continue; }
+                                if(i<s.size() && s[i]==']'){ i++; break; }
+                                return false;
+                            }
+                        }
+                        hasHeader=true;
+                    } else if(k=="rows"){
+                        // parse rows later-aware; use preset header if known
+                        vector<vector<string>> tmp;
+                        const vector<string>* preset = hasHeader ? &header : nullptr;
+                        size_t j=i;
+                        if(!loadArrayOfObjects(j, preset, tmp)) return false;
+                        rowsTmp = tmp;
+                        hasRows=true;
+                        i=j;
+                    } else {
+                        string dummy; if(!parseValue(s,i,dummy)) return false;
+                    }
+                    skipws(s,i);
+                    if(i<s.size() && s[i]==','){ i++; continue; }
+                    if(i<s.size() && s[i]=='}'){ i++; break; }
+                    return false;
+                }
+                outdb.clear();
+                if(hasHeader){
+                    outdb.push_back(header);
+                    if(hasRows){
+                        // rowsTmp has header at [0]
+                        // align rowsTmp rows to header
+                        vector<string> rowHeader = rowsTmp.empty()? vector<string>{} : rowsTmp[0];
+                        for(size_t r=1;r<rowsTmp.size();r++){
+                            vector<string> row(header.size(), "");
+                            for(size_t c=0;c<header.size();c++){
+                                // find in rowHeader
+                                for(size_t rc=0; rc<rowHeader.size() && rc<rowsTmp[r].size(); rc++){
+                                    if(rowHeader[rc]==header[c]){ row[c]=rowsTmp[r][rc]; break; }
+                                }
+                            }
+                            // also append unknown keys from rowHeader not in header
+                            for(size_t rc=0; rc<rowHeader.size(); rc++){
+                                bool found=false; for(auto &h: outdb[0]) if(h==rowHeader[rc]){found=true;break;}
+                                if(!found){
+                                    outdb[0].push_back(rowHeader[rc]);
+                                    for(size_t rr=1; rr<outdb.size(); rr++) outdb[rr].push_back("");
+                                    row.push_back(rc < rowsTmp[r].size() ? rowsTmp[r][rc] : "");
+                                }
+                            }
+                            // row may be shorter if we appended; rebuild to match outdb[0]
+                            if(row.size() != outdb[0].size()){
+                                vector<string> fixed(outdb[0].size(), "");
+                                for(size_t c=0;c<outdb[0].size();c++){
+                                    for(size_t rc=0; rc<rowHeader.size() && rc<rowsTmp[r].size(); rc++){
+                                        if(rowHeader[rc]==outdb[0][c]){ fixed[c]=rowsTmp[r][rc]; break; }
+                                    }
+                                }
+                                row = fixed;
+                            }
+                            outdb.push_back(row);
+                        }
+                    }
+                } else if(hasRows){
+                    outdb = rowsTmp;
+                }
+                return true;
+            }
+
+            if(s[i] != '[') return false;
+            size_t j=i; j++; skipws(s,j);
+            if(j>=s.size()) return false;
+            if(s[j]==']'){ outdb.clear(); return true; }
+            if(s[j]=='['){
+                i++; // consume '['
+                while(i<s.size()){
+                    skipws(s,i);
+                    if(i>=s.size()||s[i]!= '[') return false;
+                    i++;
+                    vector<string> row;
+                    skipws(s,i);
+                    if(i<s.size() && s[i]==']'){ i++; }
+                    else {
+                        while(i<s.size()){
+                            string v; if(!parseValue(s,i,v)) return false;
+                            row.push_back(v);
+                            skipws(s,i);
+                            if(i<s.size() && s[i]==','){ i++; continue; }
+                            if(i<s.size() && s[i]==']'){ i++; break; }
+                            return false;
+                        }
+                    }
+                    outdb.push_back(row);
+                    skipws(s,i);
+                    if(i<s.size() && s[i]==','){ i++; continue; }
+                    if(i<s.size() && s[i]==']'){ i++; break; }
+                    return false;
+                }
+                return true;
+            }
+            if(s[j]=='{'){
+                return loadArrayOfObjects(i, nullptr, outdb);
+            }
+            return false;
+        }
+
+        bool save(const string& path, const vector<vector<string>>& db){
+            string tmp = path + ".tmp";
+            ofstream out(tmp);
+            if(!out.is_open()) return false;
+            if(db.empty()){
+                out << "[]\n";
+            } else {
+                const auto& header = db[0];
+                // by babelbo :: envelope preserves header when there are no data rows
+                out << "{\n";
+                out << "  \"columns\": [";
+                for(size_t c=0;c<header.size();c++){
+                    if(c) out << ", ";
+                    out << esc(header[c]);
+                }
+                out << "],\n";
+                out << "  \"rows\": [\n";
+                for(size_t r=1;r<db.size();r++){
+                    out << "    {";
+                    for(size_t c=0;c<header.size();c++){
+                        if(c) out << ", ";
+                        out << esc(header[c]) << ": ";
+                        string v = (c < db[r].size() ? db[r][c] : "");
+                        out << dumpValue(v);
+                    }
+                    out << "}";
+                    if(r+1<db.size()) out << ",";
+                    out << "\n";
+                }
+                out << "  ]\n";
+                out << "}\n";
+            }
+            out.close();
+            if(!out) return false;
+            error_code ec; fs::rename(tmp, path, ec);
+            return !ec;
+        }
+    }
+
+    bool isjson(){
+        return endswith(dbname, ".json");
+    }
+
     void init(){
         ifstream dbnf("env/dbname");
         if(dbnf.is_open()){
@@ -25,40 +460,39 @@ namespace f{
             }
         }
         dbnf.close();
-        db.clear();   
+        db.clear();
+        if(isjson()){
+            json::load(dbname, db);
+            return;
+        }
         ifstream initf(dbname);
         string buf;
         if(initf.is_open()){
             while(getline(initf, buf)){
-                vector<string> v;
-                string bv;
-                for(int i = 0; i < buf.size(); i++){
-                    if(buf[i] != ' '){
-                        bv += buf[i];
-                    } else {
-                        v.push_back(bv);
-                        bv = "";
-                    }
-                }
-                if(!bv.empty()){
-                    v.push_back(bv);
-                }
-                db.push_back(v);
+                if(!buf.empty() && buf.back()=='\r') buf.pop_back();
+                db.push_back(codec::split(buf));
             }
         }
         initf.close();
     }
 
     void write(){
+        if(isjson()){
+            if(!json::save(dbname, db)){
+                cerr << "Error: write failed\n";
+            }
+            return;
+        }
         string tmp = dbname + ".tmp";
         ofstream outf(tmp);
         if(!outf.is_open()){
             cerr << "Error: cannot open database\n";
             return;
         }
-        for(int i = 0; i < db.size(); i++){
-            for(int j = 0; j < db[i].size(); j++){
-                outf << db[i][j] << ' ';
+        for(int i = 0; i < (int)db.size(); i++){
+            for(int j = 0; j < (int)db[i].size(); j++){
+                if(j) outf << ' ';
+                outf << codec::encode(db[i][j]);
             }
             outf << "\n";
         }
@@ -92,6 +526,9 @@ namespace it
             while(getline(helpfile, buf)){
                 cout << buf << "\n";
             }
+        } else {
+            // by babelbo
+            cout << "Bytebox (by babelbo) - run with env/help.txt present for full help\n";
         }
         helpfile.close();
     }
@@ -121,11 +558,13 @@ namespace it
     {
         void dbadd(vector<string> arg){
             vector<string> buf;
-            for(int i = 1; i < arg.size(); i++){
+            for(int i = 1; i < (int)arg.size(); i++){
                 buf.push_back(arg[i]);
             }
             if(db.empty()){
-                db.push_back({});
+                // by babelbo :: first row becomes the header (matches documented behavior)
+                db.push_back(buf);
+                return;
             }
             db.push_back(buf);
         }
@@ -203,7 +642,8 @@ namespace it
     
     namespace sortv
     {
-        bool tonum(string s, long long &x){
+        // by babelbo :: numeric types (int/float)
+        bool toint64(const string& s, long long &x){
             try{
                 size_t p = 0;
                 x = stoll(s, &p);
@@ -211,6 +651,29 @@ namespace it
             } catch(...){
                 return false;
             }
+        }
+
+        bool tonum(const string& s, double &x){
+            if(s.empty()) return false;
+            // reject strings like "nan" "inf" that stod accepts
+            char c = s[0];
+            if(!(c=='-'||c=='+'||c=='.'||(c>='0'&&c<='9'))) return false;
+            try{
+                size_t p = 0;
+                x = stod(s, &p);
+                return p == s.size();
+            } catch(...){
+                return false;
+            }
+        }
+
+        bool isbool(const string& s){
+            return s=="true"||s=="false";
+        }
+        bool tobool(const string& s, int& v){
+            if(s=="true"){ v=1; return true; }
+            if(s=="false"){ v=0; return true; }
+            return false;
         }
 
         string lower(string s){
@@ -224,7 +687,7 @@ namespace it
 
         int cmp(string a, string b, bool num, bool ci){
             if(num){
-                long long x, y;
+                double x, y;
                 bool ok1 = tonum(a, x);
                 bool ok2 = tonum(b, y);
                 if(ok1 && ok2){
@@ -232,8 +695,14 @@ namespace it
                     if(x > y) return 1;
                     return 0;
                 }
+                // numeric bools? treat true/false as 1/0
+                int bx, by; bool bb1=tobool(a,bx), bb2=tobool(b,by);
+                if(bb1 && bb2){ if(bx<by) return -1; if(bx>by) return 1; return 0; }
                 if(ok1 != ok2){
                     return ok1 ? -1 : 1;
+                }
+                if(bb1 != bb2){
+                    return bb1 ? -1 : 1;
                 }
             }
             if(ci){
@@ -265,27 +734,6 @@ namespace it
             return 0;
         }
 
-        bool sortrows(string col, bool desc, bool num, bool ci){
-            if(db.size() < 2) return true;
-            int w = 0;
-            for(int i = 0; i < (int)db.size(); i++){
-                w = max(w, (int)db[i].size());
-            }
-            vector<int> cols;
-            if(col == "ALL"){
-                for(int j = 0; j < w; j++){
-                    cols.push_back(j);
-                }
-            } else {
-                long long x;
-                if(!tonum(col, x) || x < 0 || x >= w) return false;
-                cols.push_back((int)x);
-            }
-            stable_sort(db.begin() + 1, db.end(), [&](const vector<string> &a, const vector<string> &b){
-                return cmpkey(a, b, cols, desc, num, ci) < 0;
-            });
-            return true;
-        }
     } 
 
     int maxwidth(){
@@ -302,7 +750,7 @@ namespace it
             return true;
         }
         long long x;
-        if(sortv::tonum(tok, x)){
+        if(sortv::toint64(tok, x)){
             int w = maxwidth();
             if(x < 0 || x >= w){
                 err = "column out of range";
@@ -331,6 +779,30 @@ namespace it
         }
         col = found;
         return true;
+    }
+
+    namespace sortv {
+        bool sortrows(string col, bool desc, bool num, bool ci){
+            if(db.size() < 2) return true;
+            int w = 0;
+            for(int i = 0; i < (int)db.size(); i++){
+                w = max(w, (int)db[i].size());
+            }
+            vector<int> cols;
+            if(col == "ALL"){
+                for(int j = 0; j < w; j++){
+                    cols.push_back(j);
+                }
+            } else {
+                int c; string err;
+                if(!resolvecol(col, c, err) || c < 0) return false;
+                cols.push_back(c);
+            }
+            stable_sort(db.begin() + 1, db.end(), [&](const vector<string> &a, const vector<string> &b){
+                return cmpkey(a, b, cols, desc, num, ci) < 0;
+            });
+            return true;
+        }
     }
 
     namespace view
@@ -363,7 +835,7 @@ namespace it
             cout << "\n";
             for(int i = 0; i < (int)rows.size(); i++){
                 int r = rows[i];
-                cout << right << setw(wx) << r << "  ";
+                cout << left << setw(wx + 2) << r;
                 for(int j = 0; j < (int)db[r].size(); j++){
                     cout << left << setw(cw[j] + 2) << db[r][j];
                 }
@@ -550,19 +1022,34 @@ namespace it
                 return a.compare(a.size() - b.size(), b.size(), b) == 0;
             }
 
-            long long x = 0, y = 0;
+            double x = 0, y = 0;
             bool nx = sortv::tonum(cell, x);
             bool ny = sortv::tonum(n.value, y);
             if(num){
                 if(n.o == op::eq){
                     if(nx && ny) return x == y;
+                    // bool-numeric cross compare
+                    int bx,by; bool bbx=sortv::tobool(cell,bx), bby=sortv::tobool(n.value,by);
+                    if(bbx&&bby) return bx==by;
+                    if(nx&&bby) return x==by;
+                    if(bbx&&ny) return bx==y;
                     return textcmp(cell, n.value, ci);
                 }
                 if(n.o == op::ne){
                     if(nx && ny) return x != y;
+                    int bx,by; bool bbx=sortv::tobool(cell,bx), bby=sortv::tobool(n.value,by);
+                    if(bbx&&bby) return bx!=by;
+                    if(nx&&bby) return x!=by;
+                    if(bbx&&ny) return bx!=y;
                     return !textcmp(cell, n.value, ci);
                 }
-                if(!nx || !ny) return false;
+                // ordering: allow numeric/bool mix
+                int bx,by; bool bbx=sortv::tobool(cell,bx), bby=sortv::tobool(n.value,by);
+                double dx = nx?x:(bbx?(double)bx:0);
+                double dy = ny?y:(bby?(double)by:0);
+                bool okx = nx||bbx, oky = ny||bby;
+                if(!okx || !oky) return false;
+                x=dx; y=dy;
             } else {
                 int c = sortv::cmp(cell, n.value, false, ci);
                 if(n.o == op::eq) return c == 0;
@@ -679,12 +1166,17 @@ namespace it
                             break;
                         }
                     } else {
-                        long long x = 0, y = 0;
+                        double x = 0, y = 0;
                         bool nx = sortv::tonum(cell, x);
                         bool ny = sortv::tonum(value, y);
                         bool eq;
                         if(num && nx && ny) eq = x == y;
-                        else eq = sortv::cmp(cell, value, false, ci) == 0;
+                        else {
+                            int bx,by; bool bbx=sortv::tobool(cell,bx), bby=sortv::tobool(value,by);
+                            if(num && ((nx&&bby)||(bbx&&ny))) eq = (nx?x:(double)bx) == (ny?y:(double)by);
+                            else if(num && bbx && bby) eq = bx == by;
+                            else eq = sortv::cmp(cell, value, false, ci) == 0;
+                        }
                         if(eq){
                             ok = true;
                             break;
@@ -780,10 +1272,17 @@ namespace it
     {
         string keyval(string s, bool num, bool ci){
             if(num){
-                long long x;
+                double x;
                 if(sortv::tonum(s, x)){
-                    return to_string(x);
+                    // by babelbo :: normalize numeric key (ints and floats)
+                    long long ix;
+                    if(sortv::toint64(s, ix)) return to_string(ix);
+                    ostringstream oss;
+                    oss << setprecision(15) << x;
+                    return oss.str();
                 }
+                int b;
+                if(sortv::tobool(s, b)) return b ? "1" : "0";
             }
             if(ci){
                 s = sortv::lower(s);
@@ -807,9 +1306,8 @@ namespace it
             }
             int c = 0;
             if(col != "ALL"){
-                long long x;
-                if(!sortv::tonum(col, x) || x < 0 || x >= w) return false;
-                c = (int)x;
+                string err;
+                if(!resolvecol(col, c, err) || c < 0) return false;
             }
             vector<string> vals;
             vector<int> cnt;
@@ -853,7 +1351,7 @@ namespace it
             int w = (int)db[0].size();
             int c = -1;
             long long x;
-            if(sortv::tonum(col, x)){
+            if(sortv::toint64(col, x)){
                 if(x < 0 || x >= w) return false;
                 c = (int)x;
             } else {
@@ -882,9 +1380,8 @@ namespace it
             }
             int c = -1;
             if(col != "ALL"){
-                long long x;
-                if(!sortv::tonum(col, x) || x < 0 || x >= w) return -1;
-                c = (int)x;
+                string err;
+                if(!resolvecol(col, c, err) || c < 0) return -1;
             }
             string key = uniqv::keyval(oldv, num, ci);
             int cnt = 0;
@@ -922,7 +1419,7 @@ namespace it
 
         void delcol(int x){
             if (x < 0) return;
-            for(int i = 0;i < db.size();i++){
+            for(int i = 0; i < (int)db.size(); i++){
                 if (x < (int)db[i].size()) {
                     db[i].erase(db[i].begin() + x);
                 }
@@ -931,25 +1428,8 @@ namespace it
     } 
 
     vector<string> splitline(const string& line){
-        vector<string> out;
-        string cur;
-        for(int i = 0; i < (int)line.size(); i++){
-            char c = line[i];
-            if(c == ' ' || c == '\t' || c == '\r' || c == '\n'){
-                if(!cur.empty()){
-                    if(cur == "\"\"" || cur == "''") out.push_back("");
-                    else out.push_back(cur);
-                    cur.clear();
-                }
-            } else {
-                cur += c;
-            }
-        }
-        if(!cur.empty()){
-            if(cur == "\"\"" || cur == "''") out.push_back("");
-            else out.push_back(cur);
-        }
-        return out;
+        // by babelbo :: quoted args in scripts
+        return codec::split(line);
     }
 
     struct scriptflags {
@@ -1279,7 +1759,7 @@ bool interpretator(string cmd){
             return false;
         }
         vector<string> vals;
-        for(int i = 2; i < args.size(); i++){
+        for(int i = 2; i < (int)args.size(); i++){
             vals.push_back(args[i]);
         }
         if(!it::setv::setrow(x, vals)){
@@ -1294,7 +1774,7 @@ bool interpretator(string cmd){
             return false;
         }
         vector<string> vals;
-        for(int i = 2; i < args.size(); i++){
+        for(int i = 2; i < (int)args.size(); i++){
             vals.push_back(args[i]);
         }
         if(!it::setv::setcol(y, vals)){
@@ -1439,6 +1919,8 @@ bool interpretator(string cmd){
         f::init();
     } else if(cmd == "help"){
         it::help();
+    } else if(cmd == "version" || cmd == "--version" || cmd == "-v"){
+        cout << "Bytebox 1.1.0 (by babelbo)\n";
     } else {
         cerr << "Error: wrong command\n";
     }
