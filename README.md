@@ -57,7 +57,7 @@ Each `bytebox` invocation executes one command. If the command modifies data, th
 
 - The default database is a text file, `database.db`.
 - The first line/row is the header (row `0`); data starts at row `1`.
-- The current database file is stored in `env/dbname`; switch it with `chdb <path>`.
+- The current database file is stored in `config/dbname`; switch it with `chdb <path>`.
 - If the path ends with `.json`, Bytebox stores the table as a JSON object with `columns` and `rows` (typed literals `number`, `true/false`, `null` are preserved). It can also read JSON arrays of objects or arrays of arrays.
 
 JSON example (`database.json`):
@@ -99,7 +99,7 @@ JSON example (`database.json`):
 | `delcol <col>` | Delete a column |
 | `run <file>` | Execute a script |
 
-The full help with all flags and examples is available via `./bytebox help` (file `env/help.txt`).
+The full help with all flags and examples is available via `./bytebox help` (file `config/help.txt`).
 
 ## Examples
 
@@ -151,8 +151,8 @@ end
 
 ```
 main.cpp        — source code
-env/help.txt    — help text
-env/dbname      — path to the current database
+config/help.txt    — help text
+config/dbname      — path to the current database
 database.db     — default database
 ```
 

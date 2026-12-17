@@ -13,13 +13,13 @@ backslash (also \n, \t, \r). An empty value can be written as "".
 Data types:
 - strings (default), integers (42), floats (3.14), booleans (true/false), null
 - numeric comparisons (num) work with integers and floats (and bools as 0/1)
-- JSON tables (.json path in env/dbname) preserve typed values (numbers/bools/null)
+- JSON tables (.json path in config/dbname) preserve typed values (numbers/bools/null)
 
 help - show this menu
 version - show version
 
 chdb <path> - switch the database file
-    The path is saved to env/dbname. The new database is created by the next
+    The path is saved to config/dbname. The new database is created by the next
     command that changes data. Relative paths are resolved from the current directory.
     If the path ends with .json, the database is stored as a JSON array of objects.
 

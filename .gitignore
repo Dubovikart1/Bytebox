@@ -1,4 +1,14 @@
-.vscode
-updater.sh
-bytebox
+# IDE
+.vscode/
 
+# Build
+/bytebox
+*.o
+*.obj
+
+# Local/temp
+*.tmp
+*.swp
+
+# Misc
+updater.sh

@@ -452,7 +452,7 @@ namespace f{
     }
 
     void init(){
-        ifstream dbnf("env/dbname");
+        ifstream dbnf("config/dbname");
         if(dbnf.is_open()){
             string buf;
             if(getline(dbnf, buf) && !buf.empty()){
@@ -520,7 +520,7 @@ namespace it
     }
 
     void help(){
-        ifstream helpfile("env/help.txt");
+        ifstream helpfile("config/help.txt");
         if(helpfile.is_open()){
             string buf;
             while(getline(helpfile, buf)){
@@ -528,7 +528,7 @@ namespace it
             }
         } else {
             // by babelbo
-            cout << "Bytebox (by babelbo) - run with env/help.txt present for full help\n";
+            cout << "Bytebox (by babelbo) - run with config/help.txt present for full help\n";
         }
         helpfile.close();
     }
@@ -537,7 +537,7 @@ namespace it
     {
         bool setdb(string path){
             if(path.empty()) return false;
-            ofstream cf("env/dbname");
+            ofstream cf("config/dbname");
             if(!cf.is_open()) return false;
             cf << path << "\n";
             cf.close();
